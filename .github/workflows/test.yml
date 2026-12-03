@@ -8,72 +8,109 @@ on:
       - main
 
 jobs:
-  pre-commit:
+  job1:
+    name: Repository-Wide Code Check (pre-commit)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+
       - name: Fetch base branch
-        run: git fetch origin ${{ github.base_ref }}
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        shell: bash
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if [ -n "$BASE_REF" ]; then
+            git fetch origin "$BASE_REF"
+          else
+            git fetch origin
+          fi
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
-          python-version: "3.9"
+          python-version: '3.11'
           architecture: x64
-      - name: Get pip cache dir
-        id: pip-cache
+
+      - name: Install pre-commit
         run: |
-          echo "dir=$(pip cache dir)" >> $GITHUB_OUTPUT
-      - name: pip/pre-commit cache
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: |
-            ${{ steps.pip-cache.outputs.dir }}
-            ~/.cache/pre-commit
-          key: ${{ runner.os }}-pip-pre-commit-${{ hashFiles('**/.pre-commit-config.yaml') }}
-          restore-keys: |
-            ${{ runner.os }}-pip-pre-commit
-      - name: pre-commit
-        run: |
-          pip install --upgrade pre-commit
-          pre-commit install --install-hooks
-          pre-commit run --all-files
+          python -m pip install --upgrade pip
+          python -m pip install --upgrade pre-commit
+
+      - name: Install pre-commit hooks
+        run: pre-commit install-hooks
+
+      - name: Run pre-commit on all files
+        run: pre-commit run --all-files --show-diff-on-failure
+
   whisper-test:
-    needs: pre-commit
+    name: Multi-Version Compatibility Tests
+    needs: job1
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         include:
           - python-version: '3.8'
-            pytorch-version: 1.10.1
-            numpy-requirement: "'numpy<2'"
+            torch-version: '1.10.1'
+            numpy-constraint: '<2.0'
           - python-version: '3.8'
-            pytorch-version: 1.13.1
-            numpy-requirement: "'numpy<2'"
+            torch-version: '1.13.1'
+            numpy-constraint: '<2.0'
           - python-version: '3.8'
-            pytorch-version: 2.0.1
-            numpy-requirement: "'numpy<2'"
+            torch-version: '2.0.1'
+            numpy-constraint: '<2.0'
           - python-version: '3.9'
-            pytorch-version: 2.1.2
-            numpy-requirement: "'numpy<2'"
+            torch-version: '2.1.2'
+            numpy-constraint: '<2.0'
           - python-version: '3.10'
-            pytorch-version: 2.2.2
-            numpy-requirement: "'numpy<2'"
+            torch-version: '2.2.2'
+            numpy-constraint: '<2.0'
           - python-version: '3.11'
-            pytorch-version: 2.3.1
-            numpy-requirement: "'numpy'"
+            torch-version: '2.3.1'
+            numpy-constraint: ''
           - python-version: '3.12'
-            pytorch-version: 2.4.1
-            numpy-requirement: "'numpy'"
+            torch-version: '2.4.1'
+            numpy-constraint: ''
           - python-version: '3.12'
-            pytorch-version: 2.5.1
-            numpy-requirement: "'numpy'"
+            torch-version: '2.5.1'
+            numpy-constraint: ''
           - python-version: '3.13'
-            pytorch-version: 2.5.1
-            numpy-requirement: "'numpy'"
+            torch-version: '2.5.1'
+            numpy-constraint: ''
     steps:
-      - uses: conda-incubator/setup-miniconda@fc2d68f6413eb2d87b895e92f8584b5b94a10167 # v3
-      - run: conda install -n test ffmpeg python=${{ matrix.python-version }}
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
-      - run: echo "$CONDA/envs/test/bin" >> $GITHUB_PATH
-      - run: pip3 install .["dev"] ${{ matrix.numpy-requirement }} torch==${{ matrix.pytorch-version }}+cpu --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple
-      - run: pytest --durations=0 -vv -k 'not test_transcribe or test_transcribe[tiny] or test_transcribe[tiny.en]' -m 'not requires_cuda'
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+
+      - name: Set up Conda with Python
+        uses: conda-incubator/setup-miniconda@8ee1f361103df19b6f8c8655fd3967a8ecb162d5
+        with:
+          activate-environment: whisper-test
+          python-version: ${{ matrix.python-version }}
+          channels: conda-forge
+          auto-activate: true
+
+      - name: Install FFmpeg with Conda
+        shell: bash -el {0}
+        run: conda install --yes ffmpeg
+
+      - name: Install project and test dependencies
+        shell: bash -el {0}
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install \
+            --index-url https://download.pytorch.org/whl/cpu \
+            --extra-index-url https://pypi.org/simple \
+            "numpy${{ matrix.numpy-constraint }}" \
+            "torch==${{ matrix.torch-version }}"
+          python -m pip install \
+            --index-url https://download.pytorch.org/whl/cpu \
+            --extra-index-url https://pypi.org/simple \
+            ".[dev]"
+
+      - name: Run tests
+        shell: bash -el {0}
+        run: |
+          pytest -v --durations=0 -k "not cuda and (not transcribe or tiny)"

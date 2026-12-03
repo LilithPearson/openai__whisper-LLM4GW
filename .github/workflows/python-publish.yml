@@ -4,34 +4,58 @@ on:
   push:
     branches:
     - main
+
+permissions:
+  contents: write
+
 jobs:
   deploy:
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
-    - uses: actions-ecosystem/action-regex-match@9e6c4fb3d5e898f505be7a1fb6e7b0a278f6665b # v2
-      id: regex-match
-      with:
-        text: ${{ github.event.head_commit.message }}
-        regex: '^Release ([^ ]+)'
+    - name: Checkout repository
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+
     - name: Set up Python
-      uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
       with:
         python-version: '3.12'
-    - name: Install dependencies
+
+    - name: Upgrade pip and install packaging tools
       run: |
         python -m pip install --upgrade pip
-        pip install setuptools wheel twine build
-    - name: Release
-      if: ${{ steps.regex-match.outputs.match != '' }}
-      uses: softprops/action-gh-release@153bb8e04406b158c6c84fc1615b65b24149a1fe # v2
-      with:
-        tag_name: v${{ steps.regex-match.outputs.group1 }}
-    - name: Build and publish
-      if: ${{ steps.regex-match.outputs.match != '' }}
-      env:
-        TWINE_USERNAME: __token__
-        TWINE_PASSWORD: ${{ secrets.PYPI_API_TOKEN }}
+        python -m pip install --upgrade build twine
+
+    - name: Determine release version
+      id: release
+      shell: bash
       run: |
-        python -m build --sdist
-        twine upload dist/*
+        commit_message="$(git log -1 --pretty=%B)"
+        first_line="${commit_message%%$'\n'*}"
+        if [[ "$first_line" =~ ^Release\ ([^[:space:]]+) ]]; then
+          echo "matched=true" >> "$GITHUB_OUTPUT"
+          echo "version=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
+        else
+          echo "matched=false" >> "$GITHUB_OUTPUT"
+          echo "version=" >> "$GITHUB_OUTPUT"
+        fi
+
+    - name: Create GitHub release
+      if: success() && steps.release.outputs.matched == 'true'
+      uses: softprops/action-gh-release@153bb8e04406b158c6c84fc1615b65b24149a1fe
+      with:
+        tag_name: v${{ steps.release.outputs.version }}
+        name: v${{ steps.release.outputs.version }}
+        draft: false
+        prerelease: false
+        token: ${{ secrets.GITHUB_TOKEN }}
+
+    - name: Build source distribution
+      if: success() && steps.release.outputs.matched == 'true'
+      run: python -m build --sdist
+
+    - name: Upload source distribution to PyPI
+      if: success() && steps.release.outputs.matched == 'true'
+      env:
+        PYPI_API_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
+      run: |
+        python -m twine upload dist/* --username __token__ --password "$PYPI_API_TOKEN"
