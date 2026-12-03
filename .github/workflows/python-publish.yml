@@ -41,7 +41,7 @@ jobs:
 
     - name: Create GitHub release
       if: success() && steps.release.outputs.matched == 'true'
-      uses: softprops/action-gh-release@153bb8e04406b158c6c84fc1615b65b24149a1fe
+      uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60
       with:
         tag_name: v${{ steps.release.outputs.version }}
         name: v${{ steps.release.outputs.version }}
